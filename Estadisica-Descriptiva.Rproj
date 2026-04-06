@@ -1,13 +1,272 @@
-Version: 1.0
+# =========================================
+# LIBRERÍAS
+# =========================================
+install.packages("ggplot2")
+install.packages("dplyr")
+install.packages("readxl")
 
-RestoreWorkspace: Default
-SaveWorkspace: Default
-AlwaysSaveHistory: Default
+# =========================================
+# LIBRERÍAS
+# =========================================
+library(dplyr)
+library(ggplot2)
+library(readxl)
+library(scales)
+library(readxl)
 
-EnableCodeIndexing: Yes
-UseSpacesForTab: Yes
-NumSpacesForTab: 2
-Encoding: UTF-8
+# =========================================
+# PALETA DE COLORES UNIFICADA
+# =========================================
+paleta <- c(
+  primario   = "#2E86C1",
+  secundario = "#28B463",
+  acento     = "#AF7AC5",
+  neutro     = "#5DADE2",
+  alerta     = "#E74C3C"
+)
 
-RnwWeave: Sweave
-LaTeX: pdfLaTeX
+tema_base <- theme_minimal(base_size = 13) +
+  theme(
+    plot.title    = element_text(face = "bold", size = 14),
+    plot.subtitle = element_text(color = "gray50", size = 11),
+    axis.title    = element_text(face = "bold"),
+    axis.text.y   = element_text(size = 10),
+    plot.margin   = margin(12, 16, 12, 12)
+  )
+
+
+# =========================================
+# CARGAR DATOS
+# =========================================
+
+Empresas_Mas_Grandes <- read_excel("Empresas Mas Grandes.xlsx")
+View(Empresas_Mas_Grandes)
+
+cat("=== CARGA DE DATOS ===\n")
+cat("Filas cargadas:", nrow(data), "\n")
+cat("Columnas:", ncol(data), "\n\n")
+
+# =========================================
+# LIMPIEZA
+# =========================================
+data_limpia <- data %>%
+  filter(
+    !is.na(`INGRESOS OPERACIONALES`),
+    !is.na(`GANANCIA (PÉRDIDA)`),
+    !is.na(`TOTAL ACTIVOS`),
+    !is.na(`TOTAL PASIVOS`),
+    !is.na(`TOTAL PATRIMONIO`)
+  ) %>%
+  mutate(
+    # Endeudamiento: pasivos / patrimonio (con control de división por cero)
+    endeudamiento = ifelse(
+      `TOTAL PATRIMONIO` == 0, NA,
+      `TOTAL PASIVOS` / `TOTAL PATRIMONIO`
+    ),
+    # Rentabilidad: ganancia / ingresos (con control de división por cero)
+    rentabilidad = ifelse(
+      `INGRESOS OPERACIONALES` == 0, NA,
+      `GANANCIA (PÉRDIDA)` / `INGRESOS OPERACIONALES`
+    )
+  )
+
+# --- Validación post-limpieza ---
+cat("=== VALIDACIÓN POST-LIMPIEZA ===\n")
+cat("Filas originales:      ", nrow(data), "\n")
+cat("Filas tras limpieza:   ", nrow(data_limpia), "\n")
+cat("Filas eliminadas:      ", nrow(data) - nrow(data_limpia), "\n\n")
+
+stopifnot("El dataset quedó vacío tras la limpieza" = nrow(data_limpia) > 0)
+
+# --- Resumen exploratorio ---
+cat("=== RESUMEN ESTADÍSTICO ===\n")
+summary(data_limpia[, c(
+  "INGRESOS OPERACIONALES",
+  "GANANCIA (PÉRDIDA)",
+  "TOTAL ACTIVOS",
+  "endeudamiento",
+  "rentabilidad"
+)])
+
+# =========================================
+# FUNCIÓN AUXILIAR: guardar gráficos
+# =========================================
+guardar_grafico <- function(plot_obj, nombre, ancho = 10, alto = 6) {
+  ggsave(
+    filename = paste0(nombre, ".png"),
+    plot     = plot_obj,
+    width    = ancho,
+    height   = alto,
+    dpi      = 150
+  )
+  message("Guardado: ", nombre, ".png")
+}
+
+# =========================================
+# 1. RENTABILIDAD POR MACROSECTOR
+# =========================================
+rentabilidad <- data_limpia %>%
+  group_by(`MACROSECTOR`) %>%
+  summarise(
+    ingresos = sum(`INGRESOS OPERACIONALES`, na.rm = TRUE)
+  ) %>%
+  arrange(desc(ingresos)) %>%
+  slice_head(n = 3)
+
+windows()
+ggplot(rentabilidad, aes(x = reorder(`MACROSECTOR`, ingresos), y = ingresos)) +
+  geom_col(fill = "#2E86C1") +
+  coord_flip() +
+  scale_y_continuous(labels = comma) +
+  labs(
+    title = "Top 3 Macrosectores con Mayores Ingresos",
+    subtitle = "Empresas más grandes en Colombia",
+    x = "Macrosector",
+    y = "Ingresos Operacionales"
+  ) +
+  theme_minimal(base_size = 13)
+
+# =========================================
+# 2. EMPRESAS POR REGIÓN
+# =========================================
+windows()
+
+ggplot(data_limpia, aes(x = `REGIÓN`, y = `TOTAL ACTIVOS`)) +
+  
+  geom_violin(fill = paleta["secundario"], alpha = 0.6) +
+  geom_boxplot(width = 0.1, fill = "white") +
+  
+  scale_y_log10(labels = comma) +
+  
+  coord_flip() +
+  
+  labs(
+    title = "Distribución de Activos por Región",
+    subtitle = "Densidad + resumen estadístico",
+    x = "Región",
+    y = "Total de Activos (log)"
+  ) +
+  
+  tema_base
+
+# =========================================
+# 3. ACTIVOS POR REGIÓN
+# =========================================
+windows()
+ggplot(data_limpia, aes(x = `REGIÓN`, y = `TOTAL ACTIVOS`)) +
+  geom_boxplot(fill = "#5DADE2") +
+  coord_flip() +
+  scale_y_continuous(labels = comma) +
+  labs(
+    title = "Distribución del Total de Activos por Región",
+    subtitle = "Comparación del tamaño de empresas",
+    x = "Región",
+    y = "Total de Activos"
+  ) +
+  theme_minimal(base_size = 13)
+
+# =========================================
+# 4. ENDEUDAMIENTO POR CIIU
+# =========================================
+
+data_limpia <- data_limpia %>%
+  mutate(
+    endeudamiento = ifelse(`TOTAL PATRIMONIO` == 0, NA,
+                           `TOTAL PASIVOS` / `TOTAL PATRIMONIO`)
+  )
+
+# Agrupar por MACROSECTOR (MUCHO MÁS CLARO)
+endeudamiento_sector <- data_limpia %>%
+  filter(!is.na(endeudamiento), is.finite(endeudamiento)) %>%
+  group_by(`MACROSECTOR`) %>%
+  summarise(
+    prom = mean(endeudamiento, na.rm = TRUE),
+    empresas = n()
+  ) %>%
+  arrange(desc(prom)) %>%
+  slice_head(n = 10)
+
+# =========================================
+# GRÁFICO CLARO
+# =========================================
+
+windows()
+
+ggplot(endeudamiento_sector,
+       aes(x = reorder(`MACROSECTOR`, prom), y = prom)) +
+  
+  geom_col(fill = "#AF7AC5", width = 0.7) +
+  
+  coord_flip() +
+  
+  # Etiqueta con valor y número de empresas
+  geom_text(aes(label = paste0("End: ", round(prom,2),
+                               " | Emp: ", empresas)),
+            hjust = -0.1,
+            size = 4) +
+  
+  labs(
+    title = "Sectores con Mayor Nivel de Endeudamiento",
+    subtitle = "Relación entre Pasivos y Patrimonio",
+    x = "Sector Económico",
+    y = "Nivel de Endeudamiento Promedio"
+  ) +
+  
+  theme_minimal(base_size = 13) +
+  
+  theme(
+    plot.title = element_text(face = "bold"),
+    axis.text.y = element_text(size = 10),
+    axis.title = element_text(face = "bold")
+  ) +
+  
+  ylim(0, max(endeudamiento_sector$prom) * 1.3)
+# =========================================
+# 5. ENDEUDAMIENTO
+# =========================================
+windows()
+
+ggplot(data_limpia, aes(x = `REGIÓN`, y = endeudamiento)) +
+  
+  geom_violin(fill = paleta["acento"], alpha = 0.6) +
+  geom_boxplot(width = 0.1, fill = "white") +
+  
+  coord_flip() +
+  
+  labs(
+    title = "Distribución del Endeudamiento por Región",
+    subtitle = "Relación Pasivos / Patrimonio",
+    x = "Región",
+    y = "Endeudamiento"
+  ) +
+  
+  tema_base
+
+
+# =========================================
+# 5.  RENTABILIDAD
+# =========================================
+
+
+windows()
+
+ggplot(data_limpia, aes(x = `REGIÓN`, y = rentabilidad)) +
+  
+  geom_violin(fill = paleta["primario"], alpha = 0.6) +
+  geom_boxplot(width = 0.1, fill = "white") +
+  
+  scale_y_continuous(labels = scales::percent_format()) +
+  
+  coord_flip() +
+  
+  labs(
+    title = "Distribución de la Rentabilidad por Región",
+    subtitle = "Ganancia / Ingresos",
+    x = "Región",
+    y = "Rentabilidad"
+  ) +
+  
+  tema_base
+
+
+
